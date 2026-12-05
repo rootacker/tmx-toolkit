@@ -41,7 +41,7 @@ A modular Python-based toolkit designed to provide useful utilities for Termux u
 
 Clone the repository:
 
-    git clone YOUR_REPOSITORY_URL
+    git clone https://github.com/rootacker/tmx-toolkit.git
 
 Enter the project directory:
 
