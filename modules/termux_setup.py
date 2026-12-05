@@ -6,11 +6,102 @@ from pathlib import Path
 START_MARKER = "# >>> TMX-TOOLKIT START >>>"
 END_MARKER = "# <<< TMX-TOOLKIT END <<<"
 
+BANNER_START = "# >>> TMX-TOOLKIT BANNER START >>>"
+BANNER_END = "# <<< TMX-TOOLKIT BANNER END <<<"
+
+
+def update_managed_block(file_path, start_marker, end_marker, code):
+    """Safely install or update a marked configuration block."""
+
+    file_path = Path(file_path)
+
+    content = (
+        file_path.read_text(encoding="utf-8")
+        if file_path.exists()
+        else ""
+    )
+
+    start_count = content.count(start_marker)
+    end_count = content.count(end_marker)
+
+    if start_count != end_count or start_count > 1:
+        raise RuntimeError(
+            f"Duplicate or incomplete markers in {file_path}"
+        )
+
+    if start_count == 1:
+        start = content.index(start_marker)
+        end = content.index(end_marker) + len(end_marker)
+
+        updated = content[:start] + code.rstrip() + content[end:]
+
+    else:
+        updated = content
+
+        if updated and not updated.endswith("\n"):
+            updated += "\n"
+
+        updated += "\n" + code.rstrip() + "\n"
+
+    if updated != content:
+        backup = file_path.with_name(
+            file_path.name + ".tmx-backup"
+        )
+
+        if file_path.exists() and not backup.exists():
+            shutil.copy2(file_path, backup)
+
+        file_path.write_text(updated, encoding="utf-8")
+
+    return True
+
+
+def install_banner(project_root, home):
+    """Copy the default banner and configure Bash startup."""
+
+    source = project_root / "assets" / "banners" / "skull.txt"
+    banner_dir = home / "tmx-toolkit-banners"
+    destination = banner_dir / "skull.txt"
+
+    if not source.is_file():
+        print(f"Banner asset not found: {source}")
+        return False
+
+    banner_dir.mkdir(parents=True, exist_ok=True)
+
+    shutil.copy2(source, destination)
+
+    banner_code = f"""\
+{BANNER_START}
+if [[ $- == *i* && -t 1 && -z "${{TMX_BANNER_SHOWN:-}}" ]]; then
+    TMX_BANNER_SHOWN=1
+    TMX_BANNER_FILE="$HOME/tmx-toolkit-banners/skull.txt"
+
+    if [[ -r "$TMX_BANNER_FILE" ]]; then
+        printf '\\033[1;31m'
+        cat "$TMX_BANNER_FILE"
+        printf '\\033[0m\\n'
+    fi
+fi
+{BANNER_END}
+"""
+
+    update_managed_block(
+        home / ".bashrc",
+        BANNER_START,
+        BANNER_END,
+        banner_code
+    )
+
+    print("Default skull banner installed successfully.")
+    return True
+
 
 def configure_termux_startup():
-    """Install or migrate the personalized Termux welcome configuration."""
+    """Install welcome message and default banner for Termux."""
 
     prefix = os.environ.get("PREFIX", "")
+
     is_termux = (
         bool(os.environ.get("TERMUX_VERSION"))
         or "com.termux" in prefix
@@ -19,7 +110,10 @@ def configure_termux_startup():
     if not is_termux:
         return
 
-    profile = Path.home() / ".bash_profile"
+    home = Path.home()
+    project_root = Path(__file__).resolve().parents[1]
+
+    profile = home / ".bash_profile"
 
     startup_code = f"""\
 {START_MARKER}
@@ -31,77 +125,17 @@ fi
 """
 
     try:
-        content = (
-            profile.read_text(encoding="utf-8")
-            if profile.exists()
-            else ""
+        update_managed_block(
+            profile,
+            START_MARKER,
+            END_MARKER,
+            startup_code
         )
 
-        # Check whether configuration is already managed.
-        if START_MARKER in content or END_MARKER in content:
-            print("TMX startup configuration already exists.")
-            return
+        print("TMX welcome configuration installed.")
 
-        # Find the old manually configured welcome block.
-        lines = content.splitlines(keepends=True)
-        legacy_start = 'if [ -f "$HOME/.tmx-toolkit-name" ]; then'
+        install_banner(project_root, home)
 
-        matches = []
-
-        for index, line in enumerate(lines):
-            if line.strip() != legacy_start:
-                continue
-
-            for end_index in range(index + 1, len(lines)):
-                if lines[end_index].strip() == "fi":
-                    block = "".join(lines[index:end_index + 1])
-
-                    if (
-                        "name=$(cat" in block
-                        and "Welcome back, %s!" in block
-                    ):
-                        matches.append((index, end_index))
-                    break
-
-        if len(matches) > 1:
-            print("Multiple legacy blocks found. Manual review required.")
-            return
-
-        if len(matches) == 1:
-            start, end = matches[0]
-
-            backup = profile.with_name(
-                profile.name + ".tmx-backup"
-            )
-
-            if backup.exists():
-                print("Backup already exists. Migration cancelled.")
-                return
-
-            # Back up the original file before modifying it.
-            shutil.copy2(profile, backup)
-
-            # Replace only the old TMX welcome block.
-            lines[start:end + 1] = [startup_code]
-
-            profile.write_text(
-                "".join(lines),
-                encoding="utf-8"
-            )
-
-            print("Existing welcome configuration migrated.")
-            print(f"Backup created: {backup}")
-            return
-
-        # Add configuration if no old block exists.
-        with profile.open("a", encoding="utf-8") as file:
-            if content and not content.endswith("\n"):
-                file.write("\n")
-
-            file.write(startup_code)
-
-        print("TMX startup configuration installed successfully.")
-
-    except OSError as error:
+    except (OSError, RuntimeError) as error:
         print(f"Unable to configure Termux startup: {error}")
 
