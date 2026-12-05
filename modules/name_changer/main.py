@@ -94,7 +94,7 @@ def main():
         print("1. Create or Update Name")
         print("2. Delete Name")
         print("3. View Name")
-        print("4. Quit")
+        print("4. Back to Main Menu")
         print("================================")
 
         choice = input("Choose an option: ").strip()
@@ -109,7 +109,7 @@ def main():
             view_name()
 
         elif choice == "4":
-            print("\nThank you for using TMX-TOOLKIT!")
+            print("\nReturning to main menu!")
             break
 
         else:
