@@ -1,66 +1,111 @@
-# TMX-Toolkit
+TMX-Toolkit
 
-A modular Python-based toolkit designed to provide useful utilities for Termux users.
-## Features
+A modular Python-based toolkit designed to customize and improve the Termux experience.
 
-### 1. Name Changer
+TMX-Toolkit brings useful Termux utilities together in one simple menu-driven application.
+
+Features
+
+1. Name Changer
 
 - Create a personalized name.
 - Update an existing name.
 - View the saved name.
 - Delete the saved name with confirmation.
 
-### 2. Termux Startup Customization
+2. Prompt Customizer
+
+- Customize the Termux command prompt.
+- Personalize prompt appearance and configuration.
+- Apply prompt customization through the toolkit.
+
+3. Banner & Text Art Generator
+
+- Create text banners.
+- Display Premium Skull Art.
+- Generate Compact Skull Art.
+- Automatically adjust artwork to terminal width.
+- Use a fixed red display color.
+- Save banners to a single output file.
+- Automatically overwrite the previous saved banner.
+
+4. Termux Startup Customization
 
 - Configure a personalized startup welcome message.
+- Configure startup banner display.
 - Detect existing startup configurations.
 - Migrate older welcome configurations.
-- Create a backup before migrating an existing welcome configuration.
+- Create backups before migration.
 - Prevent duplicate configuration entries.
 
-## Project Structure
+Project Structure
 
-    tmx-toolkit/
-    ├── main.py
-    ├── README.md
-    ├── .gitignore
-    └── modules/
+tmx-toolkit/
+├── main.py
+├── README.md
+├── .gitignore
+├── assets/
+│   └── banners/
+│       └── skull.txt
+└── modules/
+    ├── __init__.py
+    ├── termux_setup.py
+    ├── name_changer/
+    │   ├── __init__.py
+    │   └── main.py
+    ├── prompt_customizer/
+    │   ├── __init__.py
+    │   └── main.py
+    └── banner_generator/
         ├── __init__.py
-        ├── termux_setup.py
-        └── name_changer/
-            ├── __init__.py
-            └── main.py
+        ├── main.py
+        └── compact_skull.py
 
-## Requirements
+Requirements
 
 - Android device
 - Termux
 - Python 3
+- Git
 
-## Installation
+Installation
 
 Clone the repository:
 
-    git clone https://github.com/rootacker/tmx-toolkit.git
+git clone https://github.com/rootacker/tmx-toolkit.git
 
 Enter the project directory:
 
-    cd tmx-toolkit
+cd tmx-toolkit
 
-## Usage
+Usage
 
 Run the toolkit:
 
-    python main.py
+python main.py
 
-Follow the menu instructions to access the available tools.
+Follow the menu instructions to access the available utilities.
 
-## Backup Information
+Banner Output
 
-During migration of an existing legacy welcome configuration, TMX-Toolkit creates a backup:
+Generated banners are saved to:
 
-    .bash_profile.tmx-backup
+~/tmx-toolkit-banners/skull.txt
 
-## Project Status
+Saving a new banner overwrites the previous saved banner.
 
-Currently under development. More utilities and improvements will be added in future releases.
+Backup Information
+
+TMX-Toolkit uses backup and safe file-update mechanisms for managed Termux startup configurations.
+
+Project Status
+
+Currently under development.
+
+New utilities, customization options, and improvements will be added in future updates.
+
+Author
+
+rootacker
+
+GitHub: https://github.com/rootacker

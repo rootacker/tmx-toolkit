@@ -1,5 +1,6 @@
 import os
 import shutil
+import tempfile
 from pathlib import Path
 
 
@@ -29,9 +30,22 @@ def update_managed_block(file_path, start_marker, end_marker, code):
             f"Duplicate or incomplete markers in {file_path}"
         )
 
+    if code.count(start_marker) != 1 or code.count(end_marker) != 1:
+        raise RuntimeError("New configuration has invalid markers.")
+
+    if code.index(start_marker) > code.index(end_marker):
+        raise RuntimeError("START marker must appear before END marker.")
+
     if start_count == 1:
         start = content.index(start_marker)
-        end = content.index(end_marker) + len(end_marker)
+        end = content.index(end_marker)
+
+        if end < start:
+            raise RuntimeError(
+                f"END marker appears before START marker in {file_path}"
+            )
+
+        end += len(end_marker)
 
         updated = content[:start] + code.rstrip() + content[end:]
 
@@ -43,21 +57,45 @@ def update_managed_block(file_path, start_marker, end_marker, code):
 
         updated += "\n" + code.rstrip() + "\n"
 
-    if updated != content:
-        backup = file_path.with_name(
-            file_path.name + ".tmx-backup"
-        )
+    if updated == content:
+        return True
 
-        if file_path.exists() and not backup.exists():
-            shutil.copy2(file_path, backup)
+    backup = file_path.with_name(
+        file_path.name + ".tmx-backup"
+    )
 
-        file_path.write_text(updated, encoding="utf-8")
+    file_path.parent.mkdir(parents=True, exist_ok=True)
+
+    if file_path.exists() and not backup.exists():
+        shutil.copy2(file_path, backup)
+
+    temp_path = None
+
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding="utf-8",
+            dir=file_path.parent,
+            delete=False
+        ) as temp_file:
+            temp_file.write(updated)
+            temp_path = Path(temp_file.name)
+
+        if file_path.exists():
+            os.chmod(temp_path, file_path.stat().st_mode)
+
+        os.replace(temp_path, file_path)
+
+    except OSError:
+        if temp_path and temp_path.exists():
+            temp_path.unlink()
+        raise
 
     return True
 
 
 def install_banner(project_root, home):
-    """Copy the default banner and configure Bash startup."""
+    """Install the default banner without overwriting user changes."""
 
     source = project_root / "assets" / "banners" / "skull.txt"
     banner_dir = home / "tmx-toolkit-banners"
@@ -69,7 +107,11 @@ def install_banner(project_root, home):
 
     banner_dir.mkdir(parents=True, exist_ok=True)
 
-    shutil.copy2(source, destination)
+    if not destination.exists():
+        shutil.copy2(source, destination)
+        print("Default skull banner copied.")
+    else:
+        print("Existing personal skull banner preserved.")
 
     banner_code = f"""\
 {BANNER_START}
@@ -93,7 +135,7 @@ fi
         banner_code
     )
 
-    print("Default skull banner installed successfully.")
+    print("Skull banner startup configuration installed.")
     return True
 
 

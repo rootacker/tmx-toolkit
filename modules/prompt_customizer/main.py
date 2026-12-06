@@ -1,5 +1,7 @@
 import json
+import os
 import shlex
+import tempfile
 from pathlib import Path
 
 
@@ -34,13 +36,107 @@ COLORS = {
 
 SYMBOLS = ["➤", "➜", "»", "⚡", "❯", "▶"]
 
+TEXT_LIMITS = {
+    "username": 32,
+    "hostname": 32,
+    "symbol": 8,
+    "line_symbol": 1
+}
+
+
+# ==========================================
+# VALIDATION
+# ==========================================
+
+def valid_text(value, field):
+    """Validate user-controlled prompt text."""
+
+    if not isinstance(value, str):
+        return False
+
+    value = value.strip()
+
+    if not value or len(value) > TEXT_LIMITS[field]:
+        return False
+
+    if not value.isprintable():
+        return False
+
+    return True
+
+
+def validate_config(config):
+    """Validate and normalize all configuration values."""
+
+    if not isinstance(config, dict):
+        return DEFAULT_CONFIG.copy()
+
+    clean = DEFAULT_CONFIG.copy()
+
+    for field in ("username", "hostname", "symbol", "line_symbol"):
+        value = config.get(field)
+
+        if valid_text(value, field):
+            clean[field] = value.strip()
+
+    for field in ("primary_color", "username_color", "path_color"):
+        value = config.get(field)
+
+        if isinstance(value, str) and value in COLORS:
+            clean[field] = value
+
+    length = config.get("line_length")
+
+    if isinstance(length, int) and not isinstance(length, bool):
+        clean["line_length"] = max(1, min(length, 30))
+
+    theme = config.get("theme")
+
+    if isinstance(theme, str) and theme.isprintable() and len(theme) <= 32:
+        clean["theme"] = theme
+
+    return clean
+
+
+# ==========================================
+# SAFE FILE WRITING
+# ==========================================
+
+def atomic_write(file_path, content):
+    """Write a file safely using a temporary file."""
+
+    file_path = Path(file_path)
+    file_path.parent.mkdir(parents=True, exist_ok=True)
+
+    temp_path = None
+
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding="utf-8",
+            dir=file_path.parent,
+            delete=False
+        ) as temp_file:
+            temp_file.write(content)
+            temp_path = Path(temp_file.name)
+
+        if file_path.exists():
+            os.chmod(temp_path, file_path.stat().st_mode)
+
+        os.replace(temp_path, file_path)
+
+    except OSError:
+        if temp_path and temp_path.exists():
+            temp_path.unlink()
+        raise
+
 
 # ==========================================
 # CONFIGURATION MANAGEMENT
 # ==========================================
 
 def load_config():
-    """Load saved settings or return defaults."""
+    """Load and validate saved settings."""
 
     if not CONFIG_FILE.exists():
         return DEFAULT_CONFIG.copy()
@@ -49,14 +145,10 @@ def load_config():
         with CONFIG_FILE.open("r", encoding="utf-8") as file:
             saved = json.load(file)
 
-        if not isinstance(saved, dict):
-            return DEFAULT_CONFIG.copy()
+        config = validate_config(saved)
 
-        config = DEFAULT_CONFIG.copy()
-
-        for key in config:
-            if key in saved:
-                config[key] = saved[key]
+        if config != saved:
+            print("Some invalid settings were corrected.")
 
         return config
 
@@ -66,27 +158,33 @@ def load_config():
 
 
 def save_config(config):
-    """Save settings and regenerate Bash prompt configuration."""
+    """Validate and save settings and generate Bash configuration."""
+
+    config = validate_config(config)
 
     try:
-        CONFIG_FILE.parent.mkdir(parents=True, exist_ok=True)
+        json_content = json.dumps(
+            config,
+            indent=4,
+            ensure_ascii=False
+        )
 
-        with CONFIG_FILE.open("w", encoding="utf-8") as file:
-            json.dump(config, file, indent=4, ensure_ascii=False)
+        shell_content = generate_shell_config(config)
 
-        generate_shell_config(config)
+        atomic_write(CONFIG_FILE, json_content + "\n")
+        atomic_write(SHELL_CONFIG, shell_content)
 
         print("\nSettings saved successfully!")
         print("Restart Termux or reload .bashrc to apply.")
         return True
 
-    except OSError as error:
+    except (OSError, ValueError) as error:
         print(f"Unable to save settings: {error}")
         return False
 
 
 def update_config(key, value):
-    """Update one configuration setting."""
+    """Update one validated configuration setting."""
 
     if key not in DEFAULT_CONFIG:
         print("Invalid configuration option.")
@@ -105,16 +203,18 @@ def update_config(key, value):
 def generate_shell_config(config):
     """Generate a safe Bash configuration file."""
 
-    username = str(config["username"])
-    hostname = str(config["hostname"])
-    symbol = str(config["symbol"])
-    line_symbol = str(config["line_symbol"])
+    config = validate_config(config)
 
-    primary = COLORS.get(config["primary_color"], "36")
-    user_color = COLORS.get(config["username_color"], "32")
-    path_color = COLORS.get(config["path_color"], "33")
+    username = config["username"]
+    hostname = config["hostname"]
+    symbol = config["symbol"]
+    line_symbol = config["line_symbol"]
 
-    line_length = max(1, min(int(config["line_length"]), 30))
+    primary = COLORS[config["primary_color"]]
+    user_color = COLORS[config["username_color"]]
+    path_color = COLORS[config["path_color"]]
+
+    line_length = config["line_length"]
     line = line_symbol * line_length
 
     prompt = (
@@ -129,21 +229,26 @@ def generate_shell_config(config):
         f"\\[\\e[0m\\]"
     )
 
-    content = "PS1=" + shlex.quote(prompt) + "\n"
-
-    SHELL_CONFIG.write_text(content, encoding="utf-8")
+    return "PS1=" + shlex.quote(prompt) + "\n"
 
 
 # ==========================================
 # INPUT HELPERS
 # ==========================================
 
-def get_text(prompt, current):
-    """Get non-empty text from user."""
+def get_text(prompt, current, field):
+    """Get validated non-empty text from user."""
 
     value = input(f"{prompt} [{current}]: ").strip()
 
-    return value if value else current
+    if not value:
+        return current
+
+    if not valid_text(value, field):
+        print("Invalid input. Empty, oversized or control characters are not allowed.")
+        return current
+
+    return value
 
 
 def select_color(title, current):
@@ -177,14 +282,16 @@ def select_color(title, current):
 def change_username(config):
     config["username"] = get_text(
         "Enter username",
-        config["username"]
+        config["username"],
+        "username"
     )
 
 
 def change_hostname(config):
     config["hostname"] = get_text(
         "Enter hostname",
-        config["hostname"]
+        config["hostname"],
+        "hostname"
     )
 
 
@@ -223,12 +330,25 @@ def change_line(config):
     symbol = input("Enter connector line character [━]: ").strip()
 
     if symbol:
-        config["line_symbol"] = symbol[0]
+        if valid_text(symbol, "line_symbol"):
+            config["line_symbol"] = symbol
+        else:
+            print("Enter exactly one printable character.")
 
     length = input("Enter line length [7]: ").strip()
 
+    if not length:
+        return
+
     if length.isdigit():
-        config["line_length"] = max(1, min(int(length), 30))
+        number = int(length)
+
+        if 1 <= number <= 30:
+            config["line_length"] = number
+        else:
+            print("Line length must be between 1 and 30.")
+    else:
+        print("Invalid line length.")
 
 
 # ==========================================
@@ -238,9 +358,11 @@ def change_line(config):
 def preview(config):
     """Display a colored prompt preview."""
 
-    primary = COLORS.get(config["primary_color"], "36")
-    user = COLORS.get(config["username_color"], "32")
-    path = COLORS.get(config["path_color"], "33")
+    config = validate_config(config)
+
+    primary = COLORS[config["primary_color"]]
+    user = COLORS[config["username_color"]]
+    path = COLORS[config["path_color"]]
 
     cyan = f"\033[1;{primary}m"
     green = f"\033[1;{user}m"
