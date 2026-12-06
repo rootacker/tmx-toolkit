@@ -9,7 +9,7 @@ except ImportError:
     pyfiglet = None
 
 
-PROJECT_ROOT = Path.home() / "tmx-toolkit"
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
 
 BANNER_DIR = Path.home() / "tmx-toolkit-banners"
 OUTPUT_FILE = BANNER_DIR / "skull.txt"

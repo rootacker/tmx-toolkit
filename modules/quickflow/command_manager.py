@@ -271,42 +271,56 @@ def list_commands():
 
 
 def install_cli():
+    """Install the unified TMX-Toolkit launcher."""
+
     prefix = os.environ.get("PREFIX")
 
     if not prefix:
         raise RuntimeError("Termux PREFIX environment variable not found.")
 
-    cli_path = Path(prefix) / "bin" / "tmx"
-    project = Path.home() / "tmx-toolkit"
+    project = Path(__file__).resolve().parents[2]
     cli_file = project / "modules" / "quickflow" / "cli.py"
+    main_file = project / "main.py"
+    cli_path = Path(prefix) / "bin" / "tmx"
 
-    if not cli_file.is_file():
-        raise RuntimeError("QuickFlow CLI file not found.")
+    if not cli_file.is_file() or not main_file.is_file():
+        raise RuntimeError("TMX-Toolkit project files not found.")
 
     if cli_path.exists():
-        existing = cli_path.read_text(
-            encoding="utf-8",
-            errors="replace"
-        )
+        try:
+            existing = cli_path.read_text(
+                encoding="utf-8",
+                errors="replace"
+            )
+        except OSError as error:
+            raise RuntimeError(
+                f"Cannot inspect existing tmx command: {error}"
+            )
 
         if CLI_MARKER not in existing:
-            raise RuntimeError("Existing tmx command is not TMX-managed.")
+            raise RuntimeError(
+                "Existing tmx command is not TMX-managed. "
+                "It will not be overwritten."
+            )
 
-    wrapper = f"""#!/system/bin/sh
+    wrapper = f"""#!/data/data/com.termux/files/usr/bin/sh
 {CLI_MARKER}
-TMX_PROJECT="$HOME/tmx-toolkit"
+TMX_PROJECT={shlex.quote(str(project))}
 
-if [ ! -f "$TMX_PROJECT/modules/quickflow/cli.py" ]; then
+if [ ! -f "$TMX_PROJECT/main.py" ]; then
     echo "TMX-Toolkit installation not found." >&2
     exit 1
 fi
 
 export PYTHONPATH="$TMX_PROJECT${{PYTHONPATH:+:$PYTHONPATH}}"
-exec python "$TMX_PROJECT/modules/quickflow/cli.py" "$@"
+cd "$TMX_PROJECT" || exit 1
+exec python -m modules.quickflow.cli "$@"
 """
 
     atomic_write(cli_path, wrapper, 0o755)
 
+    print(f"TMX launcher installed: {cli_path}")
+    print(f"Project location: {project}")
 
 def remove_cli():
     prefix = os.environ.get("PREFIX")
@@ -333,10 +347,10 @@ def remove_cli():
 def reset_shortcuts():
     update_shell_shortcuts({})
     save_commands({})
-    remove_cli()
 
     print("QuickFlow reset completed.")
     print("Saved shortcuts and TMX shell aliases were removed.")
+    print("The main TMX launcher was preserved.")
     print("Other shell configurations were preserved.")
 
 

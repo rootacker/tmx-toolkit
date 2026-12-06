@@ -113,6 +113,14 @@ def install_banner(project_root, home):
     else:
         print("Existing personal skull banner preserved.")
 
+    original_skull = banner_dir / "skull-original.txt"
+
+    if not original_skull.exists():
+        shutil.copy2(source, original_skull)
+        print("Original skull source installed.")
+    else:
+        print("Existing original skull source preserved.")
+
     banner_code = f"""\
 {BANNER_START}
 if [[ $- == *i* && -t 1 && -z "${{TMX_BANNER_SHOWN:-}}" ]]; then
