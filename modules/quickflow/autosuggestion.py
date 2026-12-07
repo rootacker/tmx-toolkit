@@ -2,6 +2,7 @@
 import json
 import os
 import shutil
+import subprocess
 import tempfile
 from pathlib import Path
 
@@ -15,6 +16,11 @@ BASHRC = HOME / ".bashrc"
 
 BLE_DIR = HOME / ".local" / "share" / "tmx-toolkit" / "blesh"
 BLE_SCRIPT = BLE_DIR / "ble.sh"
+
+BLE_DOWNLOAD_URL = (
+    "https://github.com/akinomyoga/ble.sh/"
+    "releases/download/nightly/ble-nightly.tar.xz"
+)
 
 START_MARKER = "# >>> TMX-QUICKFLOW AUTOSUGGESTION START >>>"
 END_MARKER = "# <<< TMX-QUICKFLOW AUTOSUGGESTION END <<<"
@@ -71,6 +77,121 @@ def save_settings(settings):
         raise
 
 
+def install_ble_sh():
+    """Download and install official ble.sh into TMX directory."""
+
+    if BLE_SCRIPT.is_file():
+        return
+
+    curl = shutil.which("curl")
+    tar = shutil.which("tar")
+
+    if not curl or not tar:
+        raise RuntimeError(
+            "Required commands missing. Run: pkg install curl tar xz-utils"
+        )
+
+    print("QuickFlow: ble.sh not found. Installing dependency...")
+
+    BLE_DIR.parent.mkdir(parents=True, exist_ok=True)
+
+    try:
+        with tempfile.TemporaryDirectory(
+            prefix="tmx-blesh-"
+        ) as temp:
+            temp_dir = Path(temp)
+            archive = temp_dir / "ble-nightly.tar.xz"
+
+            download = subprocess.run(
+                [
+                    curl,
+                    "-fL",
+                    "--retry", "2",
+                    "--connect-timeout", "15",
+                    "--max-time", "180",
+                    "-o", str(archive),
+                    BLE_DOWNLOAD_URL,
+                ],
+                capture_output=True,
+                text=True,
+                timeout=200,
+            )
+
+            if download.returncode != 0:
+                detail = (
+                    download.stderr.strip()
+                    or "Download failed."
+                )
+                raise RuntimeError(detail)
+
+            extract = subprocess.run(
+                [
+                    tar,
+                    "-xJf",
+                    str(archive),
+                    "-C",
+                    str(temp_dir),
+                ],
+                capture_output=True,
+                text=True,
+                timeout=120,
+            )
+
+            if extract.returncode != 0:
+                detail = (
+                    extract.stderr.strip()
+                    or "Archive extraction failed."
+                )
+                raise RuntimeError(detail)
+
+            source_script = next(
+                temp_dir.glob("ble-nightly/ble.sh"),
+                None,
+            )
+
+            if source_script is None or not source_script.is_file():
+                raise RuntimeError(
+                    "Downloaded archive does not contain ble.sh."
+                )
+
+            install = subprocess.run(
+                [
+                    "bash",
+                    str(source_script),
+                    "--install",
+                    str(BLE_DIR.parent),
+                ],
+                capture_output=True,
+                text=True,
+                timeout=180,
+            )
+
+            if install.returncode != 0:
+                detail = (
+                    install.stderr.strip()
+                    or install.stdout.strip()
+                    or "ble.sh installation failed."
+                )
+                raise RuntimeError(detail)
+
+        if not BLE_SCRIPT.is_file():
+            raise RuntimeError(
+                f"Installation finished but file is missing: {BLE_SCRIPT}"
+            )
+
+        print("QuickFlow: ble.sh installed successfully.")
+
+    except subprocess.TimeoutExpired:
+        raise RuntimeError(
+            "ble.sh installation timed out. Check your internet connection."
+        )
+
+    except OSError as error:
+        raise RuntimeError(
+            f"Could not install ble.sh: {error}"
+        )
+
+
 def generate_shell_block():
     """Generate the managed ble.sh startup block."""
 
@@ -82,7 +203,7 @@ if [[ $- == *i* && -t 1 ]]; then
         TMX_BLE_SCRIPT="$HOME/.local/share/tmx-toolkit/blesh/ble.sh"
 
         if [[ -r "$TMX_BLE_SCRIPT" ]]; then
-            source "$TMX_BLE_SCRIPT" --attach=none
+            source -- "$TMX_BLE_SCRIPT" --attach=none
 
             if declare -F ble-attach >/dev/null; then
                 ble-attach
@@ -221,10 +342,11 @@ def update_bashrc(enabled):
 
 
 def enable_autosuggestion():
-    """Enable inline autosuggestions."""
+    """Install dependency if needed, then enable autosuggestions."""
 
     settings = load_settings()
 
+    install_ble_sh()
     update_bashrc(True)
 
     settings["autosuggestion"] = True
@@ -235,7 +357,7 @@ def enable_autosuggestion():
 
 
 def disable_autosuggestion():
-    """Disable inline autosuggestions."""
+    """Disable autosuggestions."""
 
     settings = load_settings()
 
