@@ -109,60 +109,8 @@ Follow the interactive menu to access the available utilities.
 | `tmx --version` | Display toolkit version |
 | `tmx --shortcuts` | Display saved QuickFlow shortcuts |
 
----
-
-## 🎨 Banner Output
-
-Generated banners are stored in:
-
-    ~/tmx-toolkit-banners/
-
-Startup banner:
-
-    ~/tmx-toolkit-banners/skull.txt
-
-Original skull source:
-
-    ~/tmx-toolkit-banners/skull-original.txt
-
-Existing personal banner files are preserved when already present.
-
----
 
 ## ⚡ QuickFlow Configuration
-
-QuickFlow stores its configuration in:
-
-    ~/.config/tmx-toolkit/
-
-| File | Purpose |
-|:---|:---|
-| `quickflow.json` | Saved shortcuts |
-| `quickflow-settings.json` | QuickFlow settings |
-| `quickflow-completion.bash` | Bash completion |
-
-QuickFlow reset removes its managed shortcuts and shell configuration while preserving the main TMX launcher.
-
----
-
-## 🛡️ Configuration & Backups
-
-TMX-Toolkit uses managed configuration sections and backup mechanisms for supported Termux shell configuration changes.
-
-The toolkit aims to:
-
-- Avoid duplicate managed shell configuration entries.
-- Preserve unrelated user configurations outside managed sections.
-- Avoid overwriting existing personal banner files.
-- Keep QuickFlow reset separate from the main toolkit launcher.
-- Create shell configuration backups before supported changes.
-
-**Always keep your own backups of important Termux configuration files.**
-
----
-
-## 📁 Project Structure
-
     tmx-toolkit/
     ├── .gitignore
     ├── README.md
