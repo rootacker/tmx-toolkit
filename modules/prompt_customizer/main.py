@@ -1,3 +1,4 @@
+
 import json
 import os
 import shlex
@@ -66,7 +67,7 @@ def valid_text(value, field):
 
 
 def validate_config(config):
-    """Validate and normalize all configuration values."""
+    """Validate and normalize configuration."""
 
     if not isinstance(config, dict):
         return DEFAULT_CONFIG.copy()
@@ -92,7 +93,11 @@ def validate_config(config):
 
     theme = config.get("theme")
 
-    if isinstance(theme, str) and theme.isprintable() and len(theme) <= 32:
+    if (
+        isinstance(theme, str)
+        and theme.isprintable()
+        and len(theme) <= 32
+    ):
         clean["theme"] = theme
 
     return clean
@@ -103,12 +108,16 @@ def validate_config(config):
 # ==========================================
 
 def atomic_write(file_path, content):
-    """Write a file safely using a temporary file."""
+    """Write files safely using atomic replacement."""
 
     file_path = Path(file_path)
     file_path.parent.mkdir(parents=True, exist_ok=True)
 
     temp_path = None
+    old_mode = None
+
+    if file_path.exists():
+        old_mode = file_path.stat().st_mode & 0o777
 
     try:
         with tempfile.NamedTemporaryFile(
@@ -117,11 +126,12 @@ def atomic_write(file_path, content):
             dir=file_path.parent,
             delete=False
         ) as temp_file:
+
             temp_file.write(content)
             temp_path = Path(temp_file.name)
 
-        if file_path.exists():
-            os.chmod(temp_path, file_path.stat().st_mode)
+        if old_mode is not None:
+            os.chmod(temp_path, old_mode)
 
         os.replace(temp_path, file_path)
 
@@ -132,76 +142,11 @@ def atomic_write(file_path, content):
 
 
 # ==========================================
-# CONFIGURATION MANAGEMENT
-# ==========================================
-
-def load_config():
-    """Load and validate saved settings."""
-
-    if not CONFIG_FILE.exists():
-        return DEFAULT_CONFIG.copy()
-
-    try:
-        with CONFIG_FILE.open("r", encoding="utf-8") as file:
-            saved = json.load(file)
-
-        config = validate_config(saved)
-
-        if config != saved:
-            print("Some invalid settings were corrected.")
-
-        return config
-
-    except (OSError, json.JSONDecodeError):
-        print("Configuration error. Using default settings.")
-        return DEFAULT_CONFIG.copy()
-
-
-def save_config(config):
-    """Validate and save settings and generate Bash configuration."""
-
-    config = validate_config(config)
-
-    try:
-        json_content = json.dumps(
-            config,
-            indent=4,
-            ensure_ascii=False
-        )
-
-        shell_content = generate_shell_config(config)
-
-        atomic_write(CONFIG_FILE, json_content + "\n")
-        atomic_write(SHELL_CONFIG, shell_content)
-
-        print("\nSettings saved successfully!")
-        print("Restart Termux or reload .bashrc to apply.")
-        return True
-
-    except (OSError, ValueError) as error:
-        print(f"Unable to save settings: {error}")
-        return False
-
-
-def update_config(key, value):
-    """Update one validated configuration setting."""
-
-    if key not in DEFAULT_CONFIG:
-        print("Invalid configuration option.")
-        return False
-
-    config = load_config()
-    config[key] = value
-
-    return save_config(config)
-
-
-# ==========================================
 # BASH CONFIGURATION GENERATOR
 # ==========================================
 
 def generate_shell_config(config):
-    """Generate a safe Bash configuration file."""
+    """Generate a sourceable Bash prompt configuration."""
 
     config = validate_config(config)
 
@@ -214,8 +159,7 @@ def generate_shell_config(config):
     user_color = COLORS[config["username_color"]]
     path_color = COLORS[config["path_color"]]
 
-    line_length = config["line_length"]
-    line = line_symbol * line_length
+    line = line_symbol * config["line_length"]
 
     prompt = (
         f"\\n\\[\\e[1;{primary}m\\]"
@@ -232,12 +176,110 @@ def generate_shell_config(config):
     return "PS1=" + shlex.quote(prompt) + "\n"
 
 
+def ensure_shell_config(config):
+    """Ensure the generated Bash prompt file exists and is current."""
+
+    try:
+        expected = generate_shell_config(config)
+
+        if SHELL_CONFIG.exists():
+            current = SHELL_CONFIG.read_text(encoding="utf-8")
+
+            if current == expected:
+                return True
+
+        atomic_write(SHELL_CONFIG, expected)
+        return True
+
+    except (OSError, ValueError) as error:
+        print(f"Unable to generate prompt file: {error}")
+        return False
+
+
+# ==========================================
+# CONFIGURATION MANAGEMENT
+# ==========================================
+
+def load_config():
+    """Load saved settings and ensure Bash configuration exists."""
+
+    if not CONFIG_FILE.exists():
+        config = DEFAULT_CONFIG.copy()
+        ensure_shell_config(config)
+        return config
+
+    try:
+        with CONFIG_FILE.open("r", encoding="utf-8") as file:
+            saved = json.load(file)
+
+        config = validate_config(saved)
+
+        if config != saved:
+            print("Some invalid settings were corrected.")
+
+        ensure_shell_config(config)
+
+        return config
+
+    except (OSError, json.JSONDecodeError):
+        print("Configuration error. Using default settings.")
+
+        config = DEFAULT_CONFIG.copy()
+        ensure_shell_config(config)
+
+        return config
+
+
+def save_config(config):
+    """Save JSON settings and generate the Bash prompt file."""
+
+    config = validate_config(config)
+
+    try:
+        json_content = json.dumps(
+            config,
+            indent=4,
+            ensure_ascii=False
+        )
+
+        shell_content = generate_shell_config(config)
+
+        atomic_write(CONFIG_FILE, json_content + "\n")
+        atomic_write(SHELL_CONFIG, shell_content)
+
+        print("\nSettings saved successfully!")
+        print(f"JSON: {CONFIG_FILE}")
+        print(f"Bash prompt: {SHELL_CONFIG}")
+        print("\nRestart Termux to apply the saved prompt.")
+        print("For immediate application, run:")
+        print("source ~/.tmx-toolkit-prompt.sh")
+
+        return True
+
+    except (OSError, ValueError) as error:
+        print(f"Unable to save settings: {error}")
+        return False
+
+
+def update_config(key, value):
+    """Update one configuration setting."""
+
+    if key not in DEFAULT_CONFIG:
+        print("Invalid configuration option.")
+        return False
+
+    config = load_config()
+    config[key] = value
+
+    return save_config(config)
+
+
 # ==========================================
 # INPUT HELPERS
 # ==========================================
 
 def get_text(prompt, current, field):
-    """Get validated non-empty text from user."""
+    """Get validated text from user."""
 
     value = input(f"{prompt} [{current}]: ").strip()
 
@@ -245,7 +287,10 @@ def get_text(prompt, current, field):
         return current
 
     if not valid_text(value, field):
-        print("Invalid input. Empty, oversized or control characters are not allowed.")
+        print(
+            "Invalid input. Empty, oversized or "
+            "control characters are not allowed."
+        )
         return current
 
     return value
@@ -327,7 +372,9 @@ def change_colors(config):
 
 
 def change_line(config):
-    symbol = input("Enter connector line character [━]: ").strip()
+    symbol = input(
+        "Enter connector line character [━]: "
+    ).strip()
 
     if symbol:
         if valid_text(symbol, "line_symbol"):
@@ -372,12 +419,14 @@ def preview(config):
     line = config["line_symbol"] * config["line_length"]
 
     print("\n")
+
     print(
         f"{cyan}┌── ( {green}{config['username']}"
         f"{cyan} ㉿ {config['hostname']} ) "
         f"——{config['symbol']} "
         f"{yellow}~/tmx-toolkit{reset}"
     )
+
     print(f"{cyan}│")
     print(f"└{line}{config['symbol']}{reset}")
     print()
@@ -388,14 +437,15 @@ def preview(config):
 # ==========================================
 
 def reset_config():
-    """Restore default configuration."""
+    """Restore default prompt configuration."""
 
     confirm = input(
         "Reset all prompt settings? (y/n): "
     ).strip().lower()
 
     if confirm == "y":
-        save_config(DEFAULT_CONFIG.copy())
+        if save_config(DEFAULT_CONFIG.copy()):
+            print("Prompt settings restored to defaults.")
     else:
         print("Reset cancelled.")
 

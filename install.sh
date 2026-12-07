@@ -1,5 +1,5 @@
-#!/data/data/com.termux/files/usr/bin/bash
 
+#!/data/data/com.termux/files/usr/bin/bash
 set -Eeuo pipefail
 
 VERSION="1.0.0"
@@ -23,7 +23,7 @@ if ! command -v pkg >/dev/null 2>&1; then
     exit 1
 fi
 
-echo "[1/4] Checking Python..."
+echo "[1/5] Checking Python..."
 
 if ! command -v python >/dev/null 2>&1; then
     echo "Python not found. Installing Python..."
@@ -35,15 +35,16 @@ if ! command -v python >/dev/null 2>&1; then
     exit 1
 fi
 
-echo "[2/4] Checking project files..."
+echo "[2/5] Checking project files..."
 
 if [[ ! -f "$PROJECT_DIR/main.py" ||
-      ! -f "$PROJECT_DIR/modules/quickflow/cli.py" ]]; then
+      ! -f "$PROJECT_DIR/modules/quickflow/cli.py" ||
+      ! -f "$PROJECT_DIR/modules/termux_setup.py" ]]; then
     echo "[ERROR] Required TMX-Toolkit files are missing."
     exit 1
 fi
 
-echo "[3/4] Checking Python modules..."
+echo "[3/5] Validating Python files..."
 
 cd "$PROJECT_DIR"
 
@@ -52,9 +53,15 @@ if ! python -m compileall -q main.py modules; then
     exit 1
 fi
 
-echo "[4/4] Installing TMX launcher..."
-
 export PYTHONPATH="$PROJECT_DIR${PYTHONPATH:+:$PYTHONPATH}"
+
+echo "[4/5] Configuring Termux startup..."
+
+python -c \
+    "from modules.termux_setup import configure_termux_startup; configure_termux_startup()"
+
+echo
+echo "[5/5] Installing TMX launcher..."
 
 python -c \
     "from modules.quickflow.command_manager import install_cli; install_cli()"
@@ -73,3 +80,6 @@ echo "Other commands:"
 echo "    tmx --help"
 echo "    tmx --version"
 echo
+echo "Restart Termux to apply startup changes."
+echo
+

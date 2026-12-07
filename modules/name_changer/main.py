@@ -1,3 +1,4 @@
+
 import os
 
 
@@ -18,13 +19,11 @@ def create_name():
 
     name = input("Enter your name: ").strip()
 
-    # Reject empty input.
     if not name:
         print("Name cannot be empty.")
         return
 
     try:
-        # Write mode creates the file or overwrites existing content.
         with open(TMX_FILE, "w", encoding="utf-8") as file:
             file.write(name)
 
@@ -37,7 +36,6 @@ def create_name():
 def delete_name():
     """Delete the saved name after user confirmation."""
 
-    # Check whether a saved name exists.
     if not os.path.isfile(TMX_FILE):
         print("No saved name exists.")
         return
@@ -64,16 +62,18 @@ def delete_name():
 def view_name():
     """Display the currently saved name."""
 
-    # Check whether the name file exists.
     if not os.path.isfile(TMX_FILE):
         print("No name saved.")
         return
 
     try:
         with open(TMX_FILE, "r", encoding="utf-8") as file:
-            name = file.read()
+            name = file.read().strip()
 
-        print(f"\nSaved name: {name}")
+        if name:
+            print(f"\nSaved name: {name}")
+        else:
+            print("The saved name is empty.")
 
     except OSError as error:
         print(f"Unable to read name: {error}")
@@ -87,7 +87,6 @@ def main():
     """Display the menu and control program execution."""
 
     while True:
-
         print("\n========== TMX-TOOLKIT ==========")
         print("          NAME CHANGER")
         print("================================")

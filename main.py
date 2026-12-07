@@ -1,3 +1,4 @@
+
 from modules.termux_setup import configure_termux_startup
 
 from modules.name_changer.main import main as name_changer_main
@@ -48,5 +49,7 @@ if __name__ == "__main__":
     try:
         configure_termux_startup()
         main()
+
     except KeyboardInterrupt:
         print("\nTMX-TOOLKIT closed.")
+

@@ -1,8 +1,15 @@
+
 import os
+import re
 import shutil
+import stat
 import tempfile
 from pathlib import Path
 
+
+# =========================================================
+# TMX TOOLKIT STARTUP MARKERS
+# =========================================================
 
 START_MARKER = "# >>> TMX-TOOLKIT START >>>"
 END_MARKER = "# <<< TMX-TOOLKIT END <<<"
@@ -10,64 +17,43 @@ END_MARKER = "# <<< TMX-TOOLKIT END <<<"
 BANNER_START = "# >>> TMX-TOOLKIT BANNER START >>>"
 BANNER_END = "# <<< TMX-TOOLKIT BANNER END <<<"
 
+PROFILE_START = "# >>> TMX-TOOLKIT PROFILE START >>>"
+PROFILE_END = "# <<< TMX-TOOLKIT PROFILE END <<<"
 
-def update_managed_block(file_path, start_marker, end_marker, code):
-    """Safely install or update a marked configuration block."""
+SHELL_START = "# >>> TMX-TOOLKIT SHELL START >>>"
+SHELL_END = "# <<< TMX-TOOLKIT SHELL END <<<"
+
+
+# =========================================================
+# SAFE FILE OPERATIONS
+# =========================================================
+
+def create_backup(file_path):
+    """Create one backup without overwriting an older backup."""
 
     file_path = Path(file_path)
 
-    content = (
-        file_path.read_text(encoding="utf-8")
-        if file_path.exists()
-        else ""
-    )
-
-    start_count = content.count(start_marker)
-    end_count = content.count(end_marker)
-
-    if start_count != end_count or start_count > 1:
-        raise RuntimeError(
-            f"Duplicate or incomplete markers in {file_path}"
-        )
-
-    if code.count(start_marker) != 1 or code.count(end_marker) != 1:
-        raise RuntimeError("New configuration has invalid markers.")
-
-    if code.index(start_marker) > code.index(end_marker):
-        raise RuntimeError("START marker must appear before END marker.")
-
-    if start_count == 1:
-        start = content.index(start_marker)
-        end = content.index(end_marker)
-
-        if end < start:
-            raise RuntimeError(
-                f"END marker appears before START marker in {file_path}"
-            )
-
-        end += len(end_marker)
-
-        updated = content[:start] + code.rstrip() + content[end:]
-
-    else:
-        updated = content
-
-        if updated and not updated.endswith("\n"):
-            updated += "\n"
-
-        updated += "\n" + code.rstrip() + "\n"
-
-    if updated == content:
-        return True
+    if not file_path.is_file():
+        return
 
     backup = file_path.with_name(
         file_path.name + ".tmx-backup"
     )
 
+    if not backup.exists():
+        shutil.copy2(file_path, backup)
+
+
+def atomic_write(file_path, content):
+    """Safely replace a text file using atomic writing."""
+
+    file_path = Path(file_path)
     file_path.parent.mkdir(parents=True, exist_ok=True)
 
-    if file_path.exists() and not backup.exists():
-        shutil.copy2(file_path, backup)
+    old_mode = None
+
+    if file_path.exists():
+        old_mode = stat.S_IMODE(file_path.stat().st_mode)
 
     temp_path = None
 
@@ -78,11 +64,11 @@ def update_managed_block(file_path, start_marker, end_marker, code):
             dir=file_path.parent,
             delete=False
         ) as temp_file:
-            temp_file.write(updated)
+            temp_file.write(content)
             temp_path = Path(temp_file.name)
 
-        if file_path.exists():
-            os.chmod(temp_path, file_path.stat().st_mode)
+        if old_mode is not None:
+            os.chmod(temp_path, old_mode)
 
         os.replace(temp_path, file_path)
 
@@ -91,40 +77,182 @@ def update_managed_block(file_path, start_marker, end_marker, code):
             temp_path.unlink()
         raise
 
-    return True
 
+def remove_managed_block(content, start_marker, end_marker):
+    """Remove one existing managed block safely."""
+
+    start_count = content.count(start_marker)
+    end_count = content.count(end_marker)
+
+    if start_count == 0 and end_count == 0:
+        return content
+
+    if start_count != 1 or end_count != 1:
+        raise RuntimeError(
+            f"Duplicate or incomplete markers: {start_marker}"
+        )
+
+    start = content.index(start_marker)
+    end = content.index(end_marker)
+
+    if end < start:
+        raise RuntimeError(
+            f"Invalid marker order: {start_marker}"
+        )
+
+    end += len(end_marker)
+
+    return content[:start] + content[end:]
+
+
+def install_managed_block(
+    content,
+    start_marker,
+    end_marker,
+    block
+):
+    """Replace an existing managed block or append a new one."""
+
+    content = remove_managed_block(
+        content,
+        start_marker,
+        end_marker
+    )
+
+    if content and not content.endswith("\n"):
+        content += "\n"
+
+    if content.strip():
+        content += "\n"
+
+    content += block.strip() + "\n"
+
+    return content
+
+
+# =========================================================
+# TERMUX MOTD CONFIGURATION
+# =========================================================
+
+def configure_motd(prefix):
+    """
+    Disable the default Termux MOTD after creating a backup.
+    """
+
+    motd = Path(prefix) / "etc" / "motd"
+
+    if not motd.is_file():
+        print("Termux MOTD file not found. Skipping MOTD setup.")
+        return False
+
+    try:
+        if motd.read_text(encoding="utf-8") == "":
+            print("Termux default MOTD is already disabled.")
+            return True
+
+        create_backup(motd)
+        atomic_write(motd, "")
+
+        print("Termux default MOTD disabled.")
+        print(f"MOTD backup: {motd}.tmx-backup")
+
+        return True
+
+    except (OSError, UnicodeError) as error:
+        print(f"Unable to disable Termux MOTD: {error}")
+        return False
+
+
+# =========================================================
+# BANNER INSTALLATION
+# =========================================================
 
 def install_banner(project_root, home):
-    """Install the default banner without overwriting user changes."""
+    """Install the default skull without overwriting a custom banner."""
 
     source = project_root / "assets" / "banners" / "skull.txt"
+
     banner_dir = home / "tmx-toolkit-banners"
     destination = banner_dir / "skull.txt"
+    original_skull = banner_dir / "skull-original.txt"
 
     if not source.is_file():
         print(f"Banner asset not found: {source}")
         return False
 
-    banner_dir.mkdir(parents=True, exist_ok=True)
+    try:
+        banner_dir.mkdir(parents=True, exist_ok=True)
 
-    if not destination.exists():
-        shutil.copy2(source, destination)
-        print("Default skull banner copied.")
-    else:
-        print("Existing personal skull banner preserved.")
+        if not destination.exists():
+            shutil.copy2(source, destination)
+            print("Default skull banner installed.")
+        else:
+            print("Existing personal banner preserved.")
 
-    original_skull = banner_dir / "skull-original.txt"
+        if not original_skull.exists():
+            shutil.copy2(source, original_skull)
 
-    if not original_skull.exists():
-        shutil.copy2(source, original_skull)
-        print("Original skull source installed.")
-    else:
-        print("Existing original skull source preserved.")
+        return True
 
-    banner_code = f"""\
-{BANNER_START}
-if [[ $- == *i* && -t 1 && -z "${{TMX_BANNER_SHOWN:-}}" ]]; then
-    TMX_BANNER_SHOWN=1
+    except OSError as error:
+        print(f"Unable to install banner: {error}")
+        return False
+
+
+# =========================================================
+# BASH STARTUP CONFIGURATION
+# =========================================================
+
+def configure_bashrc(home):
+    """
+    Install one central startup block in .bashrc.
+
+    This block loads:
+    1. Saved welcome name
+    2. Saved custom banner
+    3. Saved custom Bash prompt
+    """
+
+    bashrc = home / ".bashrc"
+
+    try:
+        content = (
+            bashrc.read_text(encoding="utf-8")
+            if bashrc.exists()
+            else ""
+        )
+
+        # Remove legacy banner block.
+        content = remove_managed_block(
+            content,
+            BANNER_START,
+            BANNER_END
+        )
+
+        # Remove legacy welcome block if it exists in .bashrc.
+        content = remove_managed_block(
+            content,
+            START_MARKER,
+            END_MARKER
+        )
+
+        startup_code = f'''{SHELL_START}
+
+# TMX Toolkit interactive startup
+if [[ $- == *i* && -t 1 && -z "${{TMX_TOOLKIT_STARTED:-}}" ]]; then
+    TMX_TOOLKIT_STARTED=1
+
+    # Custom welcome name
+    TMX_NAME_FILE="$HOME/.tmx-toolkit-name"
+
+    if [[ -r "$TMX_NAME_FILE" ]]; then
+        IFS= read -r TMX_NAME < "$TMX_NAME_FILE"
+        if [[ -n "$TMX_NAME" ]]; then
+            printf '\\nWelcome back, %s!\\n\\n' "$TMX_NAME"
+        fi
+    fi
+
+    # Custom banner
     TMX_BANNER_FILE="$HOME/tmx-toolkit-banners/skull.txt"
 
     if [[ -r "$TMX_BANNER_FILE" ]]; then
@@ -132,23 +260,121 @@ if [[ $- == *i* && -t 1 && -z "${{TMX_BANNER_SHOWN:-}}" ]]; then
         cat "$TMX_BANNER_FILE"
         printf '\\033[0m\\n'
     fi
+
+    # Custom prompt
+    TMX_PROMPT_FILE="$HOME/.tmx-toolkit-prompt.sh"
+
+    if [[ -r "$TMX_PROMPT_FILE" ]]; then
+        source "$TMX_PROMPT_FILE"
+    fi
 fi
-{BANNER_END}
-"""
 
-    update_managed_block(
-        home / ".bashrc",
-        BANNER_START,
-        BANNER_END,
-        banner_code
-    )
+{SHELL_END}
+'''
 
-    print("Skull banner startup configuration installed.")
-    return True
+        updated = install_managed_block(
+            content,
+            SHELL_START,
+            SHELL_END,
+            startup_code
+        )
 
+        if updated != content:
+            create_backup(bashrc)
+            atomic_write(bashrc, updated)
+
+        print("TMX Bash startup configuration installed.")
+        return True
+
+    except (OSError, RuntimeError) as error:
+        print(f"Unable to configure .bashrc: {error}")
+        return False
+
+
+# =========================================================
+# BASH PROFILE CONFIGURATION
+# =========================================================
+
+def configure_profile(home):
+    """
+    Make sure login Bash loads .bashrc.
+
+    Existing user configuration is preserved.
+    Legacy TMX welcome block is removed.
+    """
+
+    profile = home / ".bash_profile"
+
+    try:
+        original = (
+            profile.read_text(encoding="utf-8")
+            if profile.exists()
+            else ""
+        )
+
+        content = original
+
+        # Remove the old TMX welcome block.
+        content = remove_managed_block(
+            content,
+            START_MARKER,
+            END_MARKER
+        )
+
+        # Remove an older TMX profile block, if present.
+        content = remove_managed_block(
+            content,
+            PROFILE_START,
+            PROFILE_END
+        )
+
+        # Detect an existing .bashrc source command.
+        source_pattern = re.compile(
+            r"""^\s*(?:source|\.)\s+["']?(?:\$HOME/\.bashrc|~/\.bashrc)["']?\s*(?:#.*)?$""",
+            re.MULTILINE
+        )
+
+        if not source_pattern.search(content):
+            profile_code = f'''{PROFILE_START}
+
+# Load interactive Bash configuration.
+if [ -f "$HOME/.bashrc" ]; then
+    source "$HOME/.bashrc"
+fi
+
+{PROFILE_END}
+'''
+
+            content = install_managed_block(
+                content,
+                PROFILE_START,
+                PROFILE_END,
+                profile_code
+            )
+
+        if content != original:
+            create_backup(profile)
+            atomic_write(profile, content)
+
+        print("TMX Bash profile configuration installed.")
+        return True
+
+    except (OSError, RuntimeError) as error:
+        print(f"Unable to configure .bash_profile: {error}")
+        return False
+
+
+# =========================================================
+# MAIN STARTUP CONFIGURATION
+# =========================================================
 
 def configure_termux_startup():
-    """Install welcome message and default banner for Termux."""
+    """
+    Configure TMX Toolkit startup in Termux.
+
+    Safe to run repeatedly. Existing user settings and
+    QuickFlow configuration are preserved.
+    """
 
     prefix = os.environ.get("PREFIX", "")
 
@@ -158,34 +384,21 @@ def configure_termux_startup():
     )
 
     if not is_termux:
-        return
+        print("TMX startup setup skipped: not running in Termux.")
+        return False
 
     home = Path.home()
     project_root = Path(__file__).resolve().parents[1]
 
-    profile = home / ".bash_profile"
+    print("\nConfiguring TMX Toolkit startup...\n")
 
-    startup_code = f"""\
-{START_MARKER}
-if [ -f "$HOME/.tmx-toolkit-name" ]; then
-    name=$(cat "$HOME/.tmx-toolkit-name")
-    printf '\\nWelcome back, %s!\\n\\n' "$name"
-fi
-{END_MARKER}
-"""
+    configure_motd(prefix)
+    install_banner(project_root, home)
+    configure_profile(home)
+    configure_bashrc(home)
 
-    try:
-        update_managed_block(
-            profile,
-            START_MARKER,
-            END_MARKER,
-            startup_code
-        )
+    print("\nTMX Toolkit startup setup completed.")
+    print("Restart Termux to see your saved startup design.\n")
 
-        print("TMX welcome configuration installed.")
-
-        install_banner(project_root, home)
-
-    except (OSError, RuntimeError) as error:
-        print(f"Unable to configure Termux startup: {error}")
+    return True
 
