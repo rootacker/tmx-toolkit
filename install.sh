@@ -26,7 +26,6 @@ fi
 
 echo "[1/5] Installing required packages..."
 
-# Install Python and QuickFlow autosuggestion dependencies.
 if ! pkg install -y python curl tar xz-utils; then
     echo "[ERROR] Required package installation failed."
     exit 1
@@ -70,31 +69,48 @@ fi
 export PYTHONPATH="$PROJECT_DIR${PYTHONPATH:+:$PYTHONPATH}"
 
 echo
-echo "[4/5] Configuring TMX-TOOLKIT..."
+echo "[4/5] Configuring TMX-TOOLKIT startup..."
 
 python - <<'PY'
 from modules.termux_setup import configure_termux_startup
 
-configure_termux_startup()
+success = configure_termux_startup()
+
+if not success:
+    raise SystemExit("TMX startup configuration failed.")
 PY
 
 echo
 echo "[5/5] Installing QuickFlow and TMX launcher..."
 
-# Install ble.sh now so QuickFlow is ready on a fresh setup.
-# If the download fails, QuickFlow can retry when Autosuggestion is enabled.
+# Install ble.sh and synchronize its startup configuration
+# with the saved QuickFlow setting.
 python - <<'PY'
-from modules.quickflow.autosuggestion import install_ble_sh
+from modules.quickflow.autosuggestion import (
+    install_ble_sh,
+    load_settings,
+    update_bashrc,
+)
 
 try:
     install_ble_sh()
+
+    settings = load_settings()
+
+    update_bashrc(
+        settings["autosuggestion"]
+    )
+
+    print("QuickFlow startup configuration synchronized.")
+
 except Exception as error:
     print()
-    print("[WARNING] ble.sh could not be installed right now.")
+    print("[WARNING] QuickFlow dependency/configuration could not be synchronized.")
     print(f"[DETAIL] {error}")
-    print("[INFO] QuickFlow will retry when Autosuggestion is enabled.")
+    print("[INFO] You can retry by enabling Autosuggestion in QuickFlow.")
 PY
 
+# Install TMX command launcher
 python - <<'PY'
 from modules.quickflow.command_manager import install_cli
 

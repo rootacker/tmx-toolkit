@@ -25,6 +25,12 @@ BLE_DOWNLOAD_URL = (
 START_MARKER = "# >>> TMX-QUICKFLOW AUTOSUGGESTION START >>>"
 END_MARKER = "# <<< TMX-QUICKFLOW AUTOSUGGESTION END <<<"
 
+SHELL_START = "# >>> TMX-TOOLKIT SHELL START >>>"
+
+
+# =========================================================
+# SETTINGS
+# =========================================================
 
 def load_settings():
     """Load QuickFlow settings."""
@@ -76,6 +82,10 @@ def save_settings(settings):
             temp_path.unlink()
         raise
 
+
+# =========================================================
+# BLE.SH INSTALLATION
+# =========================================================
 
 def install_ble_sh():
     """Download and install official ble.sh into TMX directory."""
@@ -192,34 +202,42 @@ def install_ble_sh():
         )
 
 
+# =========================================================
+# SHELL BLOCK GENERATION
+# =========================================================
+
 def generate_shell_block():
-    """Generate the managed ble.sh startup block."""
+    """
+    Generate the managed ble.sh loading block.
+
+    Important:
+    ble.sh is sourced with --attach=none.
+    The actual ble-attach command is managed by termux_setup.py
+    and runs only after the TMX custom prompt is loaded.
+    """
 
     return f'''{START_MARKER}
 
+# Set USER before loading ble.sh.
+: "${{USER:=$(id -un)}}"
+export USER
+
 # TMX QuickFlow inline autosuggestions
 if [[ $- == *i* && -t 1 ]]; then
-    if [[ -z "${{TMX_BLE_LOADED:-}}" ]]; then
-        TMX_BLE_SCRIPT="$HOME/.local/share/tmx-toolkit/blesh/ble.sh"
+    TMX_BLE_SCRIPT="$HOME/.local/share/tmx-toolkit/blesh/ble.sh"
 
-        if [[ -r "$TMX_BLE_SCRIPT" ]]; then
-            source -- "$TMX_BLE_SCRIPT" --attach=none
-
-            if declare -F ble-attach >/dev/null; then
-                ble-attach
-                TMX_BLE_LOADED=1
-            else
-                echo "TMX: ble.sh could not initialize." >&2
-            fi
-        else
-            echo "TMX: ble.sh installation not found." >&2
-        fi
+    if [[ -r "$TMX_BLE_SCRIPT" && -z "${{BLE_VERSION:-}}" ]]; then
+        source -- "$TMX_BLE_SCRIPT" --attach=none
     fi
 fi
 
 {END_MARKER}
 '''
 
+
+# =========================================================
+# BASHRC VALIDATION AND HELPERS
+# =========================================================
 
 def validate_shell_block(content):
     """Validate managed markers before editing .bashrc."""
@@ -234,8 +252,65 @@ def validate_shell_block(content):
 
     if starts == 1:
         if content.index(START_MARKER) > content.index(END_MARKER):
-            raise RuntimeError("Invalid autosuggestion marker order.")
+            raise RuntimeError(
+                "Invalid autosuggestion marker order."
+            )
 
+
+def remove_shell_block(content):
+    """Remove the existing QuickFlow block."""
+
+    validate_shell_block(content)
+
+    if START_MARKER not in content:
+        return content
+
+    start = content.index(START_MARKER)
+    end = (
+        content.index(END_MARKER)
+        + len(END_MARKER)
+    )
+
+    return content[:start] + content[end:]
+
+
+def insert_before_tmx_startup(content, block):
+    """
+    Insert QuickFlow before TMX startup and ble attachment.
+
+    This ensures ble.sh is loaded before the custom prompt,
+    while ble-attach remains the final startup operation.
+    """
+
+    marker_count = content.count(SHELL_START)
+
+    if marker_count > 1:
+        raise RuntimeError(
+            "Duplicate TMX startup markers in .bashrc."
+        )
+
+    if marker_count == 1:
+        position = content.index(SHELL_START)
+
+        before = content[:position].rstrip()
+        after = content[position:].lstrip("\n")
+
+        if before:
+            return before + "\n\n" + block.strip() + "\n\n" + after
+
+        return block.strip() + "\n\n" + after
+
+    updated = content.rstrip()
+
+    if updated:
+        updated += "\n\n"
+
+    return updated + block.strip() + "\n"
+
+
+# =========================================================
+# SAFE FILE WRITING
+# =========================================================
 
 def atomic_write(path, content, mode=0o644):
     """Write a file safely using atomic replacement."""
@@ -263,8 +338,17 @@ def atomic_write(path, content, mode=0o644):
         raise
 
 
+# =========================================================
+# BASHRC UPDATE
+# =========================================================
+
 def update_bashrc(enabled):
-    """Add or remove only the TMX autosuggestion block."""
+    """
+    Add or remove only the TMX autosuggestion block.
+
+    When enabled, the block is always placed before the
+    TMX startup and final ble-attach sections.
+    """
 
     content = (
         BASHRC.read_text(encoding="utf-8")
@@ -274,6 +358,9 @@ def update_bashrc(enabled):
 
     validate_shell_block(content)
 
+    # Remove the old block first so it can be repositioned.
+    updated = remove_shell_block(content)
+
     if enabled:
         if not BLE_SCRIPT.is_file():
             raise RuntimeError(
@@ -282,64 +369,31 @@ def update_bashrc(enabled):
 
         new_block = generate_shell_block()
 
-        if START_MARKER in content:
-            start = content.index(START_MARKER)
-            end = (
-                content.index(END_MARKER)
-                + len(END_MARKER)
-            )
-
-            updated = (
-                content[:start]
-                + new_block.rstrip()
-                + content[end:]
-            )
-
-        else:
-            updated = content
-
-            if updated and not updated.endswith("\n"):
-                updated += "\n"
-
-            updated += "\n" + new_block
-
-        if updated != content:
-            backup = BASHRC.with_name(
-                ".bashrc.tmx-autosuggestion-backup"
-            )
-
-            if BASHRC.exists() and not backup.exists():
-                shutil.copy2(BASHRC, backup)
-
-            mode = (
-                BASHRC.stat().st_mode
-                if BASHRC.exists()
-                else 0o644
-            )
-
-            atomic_write(BASHRC, updated, mode)
-
-    else:
-        if START_MARKER not in content:
-            return
-
-        start = content.index(START_MARKER)
-        end = (
-            content.index(END_MARKER)
-            + len(END_MARKER)
+        updated = insert_before_tmx_startup(
+            updated,
+            new_block
         )
 
-        updated = content[:start] + content[end:]
+    if updated != content:
+        backup = BASHRC.with_name(
+            ".bashrc.tmx-autosuggestion-backup"
+        )
 
-        if updated != content:
-            mode = (
-                BASHRC.stat().st_mode
-                if BASHRC.exists()
-                else 0o644
-            )
+        if BASHRC.exists() and not backup.exists():
+            shutil.copy2(BASHRC, backup)
 
-            atomic_write(BASHRC, updated, mode)
+        mode = (
+            BASHRC.stat().st_mode
+            if BASHRC.exists()
+            else 0o644
+        )
 
+        atomic_write(BASHRC, updated, mode)
+
+
+# =========================================================
+# ENABLE / DISABLE
+# =========================================================
 
 def enable_autosuggestion():
     """Install dependency if needed, then enable autosuggestions."""
@@ -386,6 +440,10 @@ def is_autosuggestion_enabled():
 
     return load_settings()["autosuggestion"]
 
+
+# =========================================================
+# COMMAND LINE TEST
+# =========================================================
 
 if __name__ == "__main__":
     print(

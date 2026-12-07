@@ -23,6 +23,12 @@ PROFILE_END = "# <<< TMX-TOOLKIT PROFILE END <<<"
 SHELL_START = "# >>> TMX-TOOLKIT SHELL START >>>"
 SHELL_END = "# <<< TMX-TOOLKIT SHELL END <<<"
 
+PROMPT_START = "# >>> TMX PROMPT RESTORE >>>"
+PROMPT_END = "# <<< TMX PROMPT RESTORE <<<"
+
+BLE_ATTACH_START = "# >>> TMX BLE ATTACH >>>"
+BLE_ATTACH_END = "# <<< TMX BLE ATTACH <<<"
+
 
 # =========================================================
 # SAFE FILE OPERATIONS
@@ -135,9 +141,7 @@ def install_managed_block(
 # =========================================================
 
 def configure_motd(prefix):
-    """
-    Disable the default Termux MOTD after creating a backup.
-    """
+    """Disable the default Termux MOTD after creating a backup."""
 
     motd = Path(prefix) / "etc" / "motd"
 
@@ -205,12 +209,16 @@ def install_banner(project_root, home):
 
 def configure_bashrc(home):
     """
-    Install one central startup block in .bashrc.
+    Configure startup in the correct order:
 
-    This block loads:
-    1. Saved welcome name
-    2. Saved custom banner
-    3. Saved custom Bash prompt
+    1. Existing user and QuickFlow configuration
+    2. TMX welcome message and banner
+    3. Saved custom prompt
+    4. Prompt restoration
+    5. ble.sh final attachment
+
+    QuickFlow is responsible for sourcing ble.sh with
+    --attach=none before this managed startup section.
     """
 
     bashrc = home / ".bashrc"
@@ -222,20 +230,23 @@ def configure_bashrc(home):
             else ""
         )
 
-        # Remove legacy banner block.
-        content = remove_managed_block(
-            content,
-            BANNER_START,
-            BANNER_END
-        )
+        # Remove legacy TMX blocks.
+        legacy_blocks = [
+            (BANNER_START, BANNER_END),
+            (START_MARKER, END_MARKER),
+            (SHELL_START, SHELL_END),
+            (PROMPT_START, PROMPT_END),
+            (BLE_ATTACH_START, BLE_ATTACH_END),
+        ]
 
-        # Remove legacy welcome block if it exists in .bashrc.
-        content = remove_managed_block(
-            content,
-            START_MARKER,
-            END_MARKER
-        )
+        for start_marker, end_marker in legacy_blocks:
+            content = remove_managed_block(
+                content,
+                start_marker,
+                end_marker
+            )
 
+        # TMX welcome, banner and saved prompt.
         startup_code = f'''{SHELL_START}
 
 # TMX Toolkit interactive startup
@@ -247,6 +258,7 @@ if [[ $- == *i* && -t 1 && -z "${{TMX_TOOLKIT_STARTED:-}}" ]]; then
 
     if [[ -r "$TMX_NAME_FILE" ]]; then
         IFS= read -r TMX_NAME < "$TMX_NAME_FILE"
+
         if [[ -n "$TMX_NAME" ]]; then
             printf '\\nWelcome back, %s!\\n\\n' "$TMX_NAME"
         fi
@@ -272,18 +284,64 @@ fi
 {SHELL_END}
 '''
 
-        updated = install_managed_block(
+        content = install_managed_block(
             content,
             SHELL_START,
             SHELL_END,
             startup_code
         )
 
-        if updated != content:
+        # Restore saved prompt after startup configuration.
+        prompt_code = f'''{PROMPT_START}
+
+# Restore the saved TMX prompt before ble.sh attachment.
+if [[ $- == *i* && -r "$HOME/.tmx-toolkit-prompt.sh" ]]; then
+    source "$HOME/.tmx-toolkit-prompt.sh"
+fi
+
+{PROMPT_END}
+'''
+
+        content = install_managed_block(
+            content,
+            PROMPT_START,
+            PROMPT_END,
+            prompt_code
+        )
+
+        # ble-attach must always be the final TMX startup action.
+        attach_code = f'''{BLE_ATTACH_START}
+
+# Attach ble.sh only after the custom prompt is configured.
+if [[ $- == *i* && -t 1 && -n "${{BLE_VERSION:-}}" ]]; then
+    if declare -F ble-attach >/dev/null; then
+        ble-attach
+    fi
+fi
+
+{BLE_ATTACH_END}
+'''
+
+        content = install_managed_block(
+            content,
+            BLE_ATTACH_START,
+            BLE_ATTACH_END,
+            attach_code
+        )
+
+        current = (
+            bashrc.read_text(encoding="utf-8")
+            if bashrc.exists()
+            else ""
+        )
+
+        if content != current:
             create_backup(bashrc)
-            atomic_write(bashrc, updated)
+            atomic_write(bashrc, content)
 
         print("TMX Bash startup configuration installed.")
+        print("Custom prompt will load before ble.sh attachment.")
+
         return True
 
     except (OSError, RuntimeError) as error:
@@ -296,12 +354,7 @@ fi
 # =========================================================
 
 def configure_profile(home):
-    """
-    Make sure login Bash loads .bashrc.
-
-    Existing user configuration is preserved.
-    Legacy TMX welcome block is removed.
-    """
+    """Make sure login Bash loads .bashrc."""
 
     profile = home / ".bash_profile"
 
@@ -314,21 +367,18 @@ def configure_profile(home):
 
         content = original
 
-        # Remove the old TMX welcome block.
         content = remove_managed_block(
             content,
             START_MARKER,
             END_MARKER
         )
 
-        # Remove an older TMX profile block, if present.
         content = remove_managed_block(
             content,
             PROFILE_START,
             PROFILE_END
         )
 
-        # Detect an existing .bashrc source command.
         source_pattern = re.compile(
             r"""^\s*(?:source|\.)\s+["']?(?:\$HOME/\.bashrc|~/\.bashrc)["']?\s*(?:#.*)?$""",
             re.MULTILINE
@@ -369,12 +419,7 @@ fi
 # =========================================================
 
 def configure_termux_startup():
-    """
-    Configure TMX Toolkit startup in Termux.
-
-    Safe to run repeatedly. Existing user settings and
-    QuickFlow configuration are preserved.
-    """
+    """Configure TMX Toolkit startup in Termux."""
 
     prefix = os.environ.get("PREFIX", "")
 
@@ -398,7 +443,7 @@ def configure_termux_startup():
     configure_bashrc(home)
 
     print("\nTMX Toolkit startup setup completed.")
-    print("Restart Termux to see your saved startup design.\n")
+    print("Restart Termux to apply startup changes.\n")
 
     return True
 
